@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Flappy Flight 3D: Deep Space</title>
+  <style>
+    :root {
+      --primary: #0ea5e9;
+      --primary-hover: #0284c7;
+      --bg: #0f172a;
+      --danger: #f43f5e;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: var(--bg);
+      font-family: 'Inter', system-ui, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none; /* Prevent zooming */
+    }
+    #ui-layer {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      color: var(--text);
+      text-align: center;
+      z-index: 10;
+    }
+    #score-display {
+      position: absolute;
+      top: 10%;
+      font-size: 64px;
+      font-weight: 900;
+      text-shadow: 0 4px 20px rgba(0,0,0,0.8), 0 0 20px var(--primary);
+      transition: transform 0.1s;
+    }
+    .panel {
+      background: rgba(15, 23, 42, 0.6);
+      padding: 40px;
+      border-radius: 24px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      pointer-events: auto;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+      animation: fadeIn 0.5s ease-out;
+      width: 90%;
+      max-width: 400px;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    h1 {
+      margin: 0 0 10px 0;
+      font-size: 40px;
+      background: linear-gradient(to right, #38bdf8, #818cf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+    }
+    p {
+      color: var(--text-muted);
+      margin-bottom: 30px;
+      font-size: 18px;
+    }
+    .btn-group {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+    button {
+      background: rgba(14, 165, 233, 0.2);
+      color: var(--primary);
+      border: 2px solid var(--primary);
+      padding: 16px 24px;
+      font-size: 18px;
+      font-weight: bold;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    button:hover { 
+      background: var(--primary); 
+      color: white;
+      transform: translateY(-2px);
+      box-shadow: 0 10px 20px rgba(14, 165, 233, 0.3);
+    }
+    button:active {
+      transform: translateY(0);
+    }
+    button.expert { border-color: var(--danger); color: var(--danger); }
+    button.expert:hover { background: var(--danger); color: white; box-shadow: 0 10px 20px rgba(244, 63, 94, 0.3); }
+    
+    #game-over { display: none; }
+    
+    /* FPS Counter */
+    #fps {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      font-family: monospace;
+      color: #0f0;
+      font-size: 14px;
+      opacity: 0.7;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="ui-layer">
+    <div id="score-display">0</div>
+    
+    <div id="start-screen" class="panel">
+      <h1>Flappy Flight</h1>
+      <p>Select Difficulty</p>
+      <div class="btn-group">
+        <button onclick="startGame('test')">Test Level</button>
+        <button onclick="startGame('beginner')">Beginner</button>
+        <button onclick="startGame('intermediate')">Intermediate</button>
+        <button class="expert" onclick="startGame('expert')">Expert</button>
+      </div>
+    </div>
+
+    <div id="game-over" class="panel">
+      <h1 style="background: var(--danger); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Crashed!</h1>
+      <p id="final-score" style="color: white; font-size: 24px;">Score: 0</p>
+      <div class="btn-group">
+        <button onclick="document.getElementById('game-over').style.display='none'; document.getElementById('start-screen').style.display='block';">Main Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="fps">FPS: 0</div>
+
+  <!-- Use local three.js to avoid CORS/Network issues on Android WebViews -->
+  <script type="module">
+    import * as THREE from './assets/three.module.min.js';
+    // System setup 
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2('#0f172a', 0.015);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    // Camera placed a bit behind and above
+    camera.position.set(-8, 2, 10);
+    camera.lookAt(5, 0, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // --- TEXTURES & ENVIRONMENT ---
+    const textureLoader = new THREE.TextureLoader();
+    try {
+      const bgTex = textureLoader.load('assets/space_background.png');
+      bgTex.mapping = THREE.EquirectangularReflectionMapping;
+      scene.background = bgTex;
+      scene.environment = bgTex;
+    } catch(e) {
+      scene.background = new THREE.Color('#0f172a');
+    }
+
+    // --- LIGHTING ---
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    // Light from top left front
+    dirLight.position.set(-10, 20, 10);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    scene.add(dirLight);
+
+    // Add a point light that follows the bird
+    const shipLight = new THREE.PointLight(0x0ea5e9, 2, 15);
+    scene.add(shipLight);
+
+    // --- MODELING SPACESHIP (Player) ---
+    const shipGroup = new THREE.Group();
+    shipGroup.position.set(-5, 0, 0); // Start position
+    
+    // Body
+    const bodyGeo = new THREE.CylinderGeometry(0.4, 0.6, 2, 8);
+    bodyGeo.rotateZ(Math.PI / 2);
+    const metalMat = new THREE.MeshStandardMaterial({ 
+      color: 0xcccccc, 
+      metalness: 0.9, 
+      roughness: 0.2 
+    });
+    const bodyMesh = new THREE.Mesh(bodyGeo, metalMat);
+    bodyMesh.castShadow = true;
+    shipGroup.add(bodyMesh);
+
+    // Cockpit
+    const cockpitGeo = new THREE.CapsuleGeometry(0.3, 0.5, 4, 8);
+    cockpitGeo.rotateZ(Math.PI / 2);
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8,
+      metalness: 0.2,
+      roughness: 0.1,
+      transmission: 0.9,
+      transparent: true
+    });
+    const cockpitMesh = new THREE.Mesh(cockpitGeo, glassMat);
+    cockpitMesh.position.set(0.2, 0.3, 0);
+    shipGroup.add(cockpitMesh);
+
+    // Wings
+    const wingGeo = new THREE.BoxGeometry(1.2, 0.1, 2);
+    const wingMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.6, roughness: 0.4 });
+    const wingMesh = new THREE.Mesh(wingGeo, wingMat);
+    wingMesh.position.set(-0.2, 0, 0);
+    wingMesh.castShadow = true;
+    shipGroup.add(wingMesh);
+
+    // Engine glow
+    const engineGeo = new THREE.TorusGeometry(0.3, 0.05, 8, 16);
+    engineGeo.rotateY(Math.PI / 2);
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9 });
+    const engineMesh = new THREE.Mesh(engineGeo, glowMat);
+    engineMesh.position.set(-1.0, 0, 0);
+    shipGroup.add(engineMesh);
+
+    scene.add(shipGroup);
+
+    // --- PARTICLES (Engine trail) ---
+    const particlesGeo = new THREE.BufferGeometry();
+    const particleCount = 100;
+    const posArray = new Float32Array(particleCount * 3);
+    for(let i=0; i<particleCount*3; i++){ posArray[i] = 0; }
+    particlesGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+    const particleMat = new THREE.PointsMaterial({
+      size: 0.2,
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending
+    });
+    const particles = new THREE.Points(particlesGeo, particleMat);
+    scene.add(particles);
+    let particleIdx = 0;
+
+    // --- GAME STATE ---
+    let gameState = 'start'; // start, playing, gameover
+    let velocityY = 0;
+    let score = 0;
+    
+    // Level configurations
+    const levels = {
+      test: { gravity: 0.008, jump: 0.2, speed: 0.1, gap: 12, moveObs: false },
+      beginner: { gravity: 0.012, jump: 0.22, speed: 0.18, gap: 8, moveObs: false },
+      intermediate: { gravity: 0.015, jump: 0.25, speed: 0.22, gap: 6, moveObs: false },
+      expert: { gravity: 0.018, jump: 0.28, speed: 0.28, gap: 5.5, moveObs: true }
+    };
+    let currentLevel = levels.test;
+
+    // --- OBSTACLES (Neon Rings / Tech Gates) ---
+    const obstacles = [];
+    const obsSpawnX = 30;
+
+    // Gate material
+    const gateOuterMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.2 });
+    const gateNeonMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+
+    function createObstacle() {
+      const minHeight = -8;
+      const maxHeight = 8;
+      const centerHeight = Math.random() * (maxHeight - minHeight) + minHeight;
+      const gap = currentLevel.gap;
+
+      const group = new THREE.Group();
+      
+      // Bottom Pillar
+      const botPillerGeo = new THREE.BoxGeometry(2, 20, 2);
+      const botPillar = new THREE.Mesh(botPillerGeo, gateOuterMat);
+      botPillar.position.set(0, -10 - (gap/2), 0);
+      botPillar.castShadow = true;
+      group.add(botPillar);
+
+      // Top Pillar
+      const topPillerGeo = new THREE.BoxGeometry(2, 20, 2);
+      const topPillar = new THREE.Mesh(topPillerGeo, gateOuterMat);
+      topPillar.position.set(0, 10 + (gap/2), 0);
+      topPillar.castShadow = true;
+      group.add(topPillar);
+
+      // Neon strips
+      const neonGeo = new THREE.BoxGeometry(2.1, 0.5, 2.1);
+      const botNeon = new THREE.Mesh(neonGeo, gateNeonMat);
+      botNeon.position.set(0, -(gap/2), 0);
+      group.add(botNeon);
+
+      const topNeon = new THREE.Mesh(neonGeo, gateNeonMat);
+      topNeon.position.set(0, (gap/2), 0);
+      group.add(topNeon);
+
+      group.position.x = obsSpawnX;
+      group.position.y = centerHeight;
+      scene.add(group);
+
+      obstacles.push({
+        mesh: group,
+        passed: false,
+        baseY: centerHeight,
+        timeOffsets: Math.random() * 100
+      });
+    }
+
+    // --- CONTROLS ---
+    function flap() {
+      if (gameState === 'playing') {
+        velocityY = currentLevel.jump;
+        // Pitch up on jump
+        shipGroup.rotation.z = Math.PI / 6;
+        
+        // Pop score effect
+        const sd = document.getElementById('score-display');
+        sd.style.transform = 'scale(1.2)';
+        setTimeout(() => sd.style.transform = 'scale(1)', 100);
+      }
+    }
+
+    window.addEventListener('keydown', (e) => { if(e.code === 'Space') flap(); });
+    window.addEventListener('mousedown', (e) => {
+      // Don't flap if clicking UI buttons
+      if(e.target.tagName !== 'BUTTON') flap();
+    });
+    window.addEventListener('touchstart', (e) => {
+      if(e.target.tagName !== 'BUTTON') flap();
+    });
+
+    // --- GAME LOGIC ---
+    window.startGame = function(levelName) {
+      currentLevel = levels[levelName];
+      document.getElementById('start-screen').style.display = 'none';
+      document.getElementById('score-display').style.display = 'block';
+      
+      resetGame();
+      gameState = 'playing';
+      createObstacle();
+    }
+
+    function resetGame() {
+      // Clear obstacles
+      obstacles.forEach(obs => scene.remove(obs.mesh));
+      obstacles.length = 0;
+
+      // Reset Ship
+      shipGroup.position.set(-5, 0, 0);
+      shipGroup.rotation.set(0, 0, 0);
+      velocityY = 0;
+      
+      // Reset Score
+      score = 0;
+      document.getElementById('score-display').innerText = score;
+      
+      // Trail reset
+      for(let i=0; i<particleCount*3; i++) {
+        particlesGeo.attributes.position.array[i] = -100;
+      }
+      particlesGeo.attributes.position.needsUpdate = true;
+    }
+
+    function gameOver() {
+      gameState = 'gameover';
+      document.getElementById('game-over').style.display = 'block';
+      document.getElementById('score-display').style.display = 'none';
+      document.getElementById('final-score').innerText = `Score: ${score}`;
+
+      // Crash effect
+      shipGroup.rotation.x = Math.random() * Math.PI;
+      shipGroup.rotation.y = Math.random() * Math.PI;
+    }
+
+    // --- MAIN RENDER LOOP ---
+    let frameCount = 0;
+    let clock = new THREE.Clock();
+    let time = 0;
+
+    // FPS display
+    let lastTime = performance.now();
+    let frames = 0;
+
+    const shipBox = new THREE.Box3();
+    const obsBox1 = new THREE.Box3();
+    const obsBox2 = new THREE.Box3();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      
+      // Calculate FPS
+      const now = performance.now();
+      frames++;
+      if (now - lastTime >= 1000) {
+        document.getElementById('fps').innerText = `FPS: ${frames}`;
+        frames = 0;
+        lastTime = now;
+      }
+
+      const delta = clock.getDelta();
+      time += delta;
+
+      if (gameState === 'playing') {
+        // Physics
+        velocityY -= currentLevel.gravity;
+        shipGroup.position.y += velocityY;
+        
+        // Aesthetics: Pitch smoothly bounds
+        shipGroup.rotation.z = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, velocityY * 4));
+        
+        // Banking subtly based on y position to feel dynamic
+        shipGroup.rotation.x = Math.sin(time * 2) * 0.1;
+        
+        // Engine light follows ship
+        shipLight.position.copy(shipGroup.position);
+        shipLight.position.x -= 2;
+
+        // Particle trail
+        const positions = particlesGeo.attributes.position.array;
+        positions[particleIdx * 3] = shipGroup.position.x - 1;
+        positions[particleIdx * 3 + 1] = shipGroup.position.y;
+        positions[particleIdx * 3 + 2] = shipGroup.position.z + (Math.random() - 0.5)*0.5;
+        particleIdx = (particleIdx + 1) % particleCount;
+        for(let i = 0; i < particleCount; i++) {
+          positions[i*3] -= currentLevel.speed; // Move trail back
+        }
+        particlesGeo.attributes.position.needsUpdate = true;
+
+        // Obstacle Management
+        frameCount++;
+        const spawnRate = Math.floor(100 / (currentLevel.speed / 0.1));
+        if (frameCount % spawnRate === 0) createObstacle();
+
+        // Update Ship Box, scaled down slightly to be forgiving
+        shipBox.setFromObject(shipGroup).expandByScalar(-0.2);
+
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+          const obs = obstacles[i];
+          obs.mesh.position.x -= currentLevel.speed;
+
+          // Moving obstacles in Expert mode
+          if (currentLevel.moveObs) {
+            obs.mesh.position.y = obs.baseY + Math.sin(time * 2 + obs.timeOffsets) * 3;
+          }
+
+          // Collision Detection (Check against both top and bottom pillars)
+          const children = obs.mesh.children;
+          obsBox1.setFromObject(children[0]); // bottom
+          obsBox2.setFromObject(children[1]); // top
+
+          if (shipBox.intersectsBox(obsBox1) || shipBox.intersectsBox(obsBox2)) {
+            gameOver();
+          }
+
+          // Scoring
+          if (!obs.passed && obs.mesh.position.x < shipGroup.position.x) {
+            obs.passed = true;
+            score++;
+            document.getElementById('score-display').innerText = score;
+            
+            // Speed increase slightly over time
+            currentLevel.speed += 0.005; 
+          }
+
+          // Cleanup
+          if (obs.mesh.position.x < -15) {
+            scene.remove(obs.mesh);
+            obstacles.splice(i, 1);
+          }
+        }
+
+        // Floor / Ceiling Collision
+        if (shipGroup.position.y > 18 || shipGroup.position.y < -18) {
+          gameOver();
+        }
+      } else if (gameState === 'start') {
+        // Idle animation
+        shipGroup.position.y = Math.sin(time * 1.5) * 1;
+        shipGroup.rotation.x = Math.sin(time * 0.8) * 0.2;
+        shipGroup.rotation.y = Math.cos(time * 0.5) * 0.2;
+        
+        // Pan background texture
+        if(scene.background?.isTexture) scene.background.offset.x += 0.001;
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    // Handle Window Resize
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Start Loop
+    animate();
+  </script>
+</body>
+</html>
